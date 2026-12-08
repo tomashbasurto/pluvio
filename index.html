@@ -6,6 +6,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pluvio">
 <meta name="theme-color" content="#0f1a20">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="manifest" href="manifest.json">
 <title>Pluvio · lluvia</title>
 <meta name="description" content="Pronóstico solo de lluvia combinando 7 modelos y 143 miembros de ensamble.">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -103,7 +107,7 @@ details p{max-width:75ch}
 <body>
 <div class="wrap">
 <header>
- <h1>Pluvio<span>.</span> solo lluvia</h1>
+ <h1 style="display:flex;align-items:center;gap:10px"><img src="logo.svg" alt="" width="36" height="36" style="border-radius:9px">Pluvio<span style="margin-left:-10px">.</span> solo lluvia</h1>
  <form id="f" autocomplete="off">
   <input id="q" placeholder="Buscar ciudad…" aria-label="Buscar ciudad">
   <button type="button" id="geo" title="Usar mi ubicación">📍</button>
