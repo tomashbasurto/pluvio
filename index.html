@@ -106,7 +106,7 @@ details p{max-width:75ch}
  <p class="sub">Toca el mapa para mover el puntero: el pronóstico de arriba pasa a ese lugar.</p>
  <div class="mapbar">
   <button type="button" id="bMod" aria-pressed="true">Lluvia por modelos</button>
-  <button type="button" id="bRad" aria-pressed="false">Radar en vivo</button>
+  <button type="button" id="bRad" aria-pressed="false">Satélite en vivo</button>
   <button type="button" id="bPlay" hidden>▶ Animar</button>
   <input type="range" id="slider" min="0" max="12" value="0" aria-label="Hora del mapa">
   <span id="mlab">Ahora</span>
@@ -314,7 +314,9 @@ setInterval(()=>load().catch(err),30*60*1000);
 const $=id=>document.getElementById(id);
 if(window.L){
 const map=L.map('map',{zoomControl:true}).setView([-1.6,-78.4],7);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:18,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'}).addTo(map);
+map.createPane('lab');map.getPane('lab').style.zIndex=450;map.getPane('lab').style.pointerEvents='none';
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png',{maxZoom:18,subdomains:'abcd',pane:'lab'}).addTo(map);
 const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
 // puntero
 const mk=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#ffd23f',fillOpacity:1}).addTo(map);
@@ -331,9 +333,12 @@ map.on('click',async e=>{
 // capa de modelos: rejilla sobre Ecuador
 const STEP=0.3,grid=[];
 for(let la=1.5;la>=-5.1;la-=STEP)for(let lo=-81.1;lo<=-75.1;lo+=STEP)grid.push({lat:+la.toFixed(2),lon:+lo.toFixed(2)});
-const COL=[[0.1,'#9fd3ff'],[0.5,'#4ea4ff'],[2.5,'#1f5fd1'],[7.6,'#7b2fd1'],[20,'#d11f6f']];
+const COL=[[0.1,'#00c3ff'],[0.5,'#0052ff'],[2.5,'#ffd000'],[7.6,'#ff6a00'],[20,'#e0003c']];
 const colr=v=>{let c=null;for(const [t,k] of COL)if(v>=t)c=k;return c};
-$('legend').innerHTML=['llovizna','ligera','moderada','fuerte','muy fuerte'].map((n,i)=>`<span><i style="background:${COL[i][1]}"></i>${n}</span>`).join('');
+const LEG_MOD=['llovizna','ligera','moderada','fuerte','muy fuerte'].map((n,i)=>`<span><i style="background:${COL[i][1]}"></i>${n}</span>`).join('');
+const LEG_SAT='<span><i style="background:linear-gradient(90deg,#fff,#00c3ff,#00e000,#ffd000,#ff2000,#e000e0)"></i>colores = nubes frías de tormenta (más rojo/morado, más lluvia fuerte)</span><span>gris/blanco = nubes sin lluvia o cielo despejado</span>';
+let modNote='';
+$('legend').innerHTML=LEG_MOD;
 const modLayer=L.layerGroup().addTo(map);
 let modData=null,times=null;
 async function loadGrid(){
@@ -345,43 +350,56 @@ async function loadGrid(){
  const h=flat[0]?.hourly?.time||[];
  times=[...Array(13)].map((_,i)=>i&&h[i]?`${h[i].slice(11,16)} (+${i} h)`:'Ahora');
  const wet=modData.filter(d=>d[0]>=0.1).length;
- $('mapnote').textContent=`Modelos (Open-Meteo, rejilla de ~33 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
+ modNote=`Modelos (Open-Meteo, rejilla de ~33 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
+ if(mode==='mod')$('mapnote').textContent=modNote;
  drawMod();
 }
 function drawMod(){
  modLayer.clearLayers();if(!modData)return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
  const h=STEP/2;
  grid.forEach((g,i)=>{const v=modData[i]?.[k]??0,c=colr(v);if(!c)return;
-  L.rectangle([[g.lat-h,g.lon-h],[g.lat+h,g.lon+h]],{stroke:false,fillColor:c,fillOpacity:.55,interactive:false}).addTo(modLayer)});
+  L.rectangle([[g.lat-h,g.lon-h],[g.lat+h,g.lon+h]],{stroke:false,fillColor:c,fillOpacity:.72,interactive:false}).addTo(modLayer)});
  ring.bringToFront();mk.bringToFront();
 }
-// radar en vivo (RainViewer)
-let frames=[],host='',radLayers=[],fi=0,play=null;
+// satélite en vivo (NASA GIBS, GOES-Este infrarrojo realzado) + radar RainViewer encima
+let frames=[],radLayers=[],fi=0,play=null,lvl=7,rvTop=null;
+const iso=d=>d.toISOString().slice(0,19)+'Z';
+function satLayer(t){
+ const l=L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level${lvl}/{z}/{y}/{x}.png`,{opacity:0,maxNativeZoom:lvl,maxZoom:18,zIndex:5,attribution:'NASA GIBS / GOES-Este'});
+ let ok=0,bad=0;
+ l.on('tileload',()=>ok++);
+ l.on('tileerror',()=>{bad++;if(!ok&&bad===4&&lvl===7){lvl=6;rebuild()}});
+ return l;
+}
+function rebuild(){const cur=fi;radLayers.forEach(l=>map.removeLayer(l));radLayers=frames.map(f=>satLayer(f.t));if(mode==='rad')showFrame(cur)}
 async function loadRadar(){
- $('mapnote').textContent='Cargando radar…';
- const j=await getJ('https://api.rainviewer.com/public/weather-maps.json');
- host=j.host;frames=[...(j.radar?.past||[]),...(j.radar?.nowcast||[])];
- radLayers=frames.map(f=>L.tileLayer(`${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:0,maxNativeZoom:7,maxZoom:18,zIndex:5}));
+ $('mapnote').textContent='Cargando satélite…';
+ const n=new Date();n.setUTCSeconds(0,0);n.setUTCMinutes(Math.floor(n.getUTCMinutes()/10)*10);
+ frames=[];for(let k=12;k>=0;k--){const d=new Date(+n-(40+k*10)*6e4);frames.push({d,t:iso(d)})}
+ radLayers=frames.map(f=>satLayer(f.t));
  $('slider').max=frames.length-1;$('slider').value=frames.length-1;showFrame(frames.length-1);
- $('mapnote').textContent='Radar de RainViewer, últimos ~2 h. Ojo: Ecuador tiene pocos radares públicos, así que en muchas zonas el radar puede salir vacío aunque llueva; ahí usa la capa de modelos.';
+ $('mapnote').textContent='Imagen infrarroja del satélite GOES-Este (NASA), cada 10 min, con unos 40 min de retraso. Cubre todo Ecuador. Las zonas de colores fuertes son nubes de tormenta donde casi seguro está lloviendo. Encima se muestra el radar de RainViewer donde exista.';
+ try{const j=await getJ('https://api.rainviewer.com/public/weather-maps.json');const f=(j.radar?.past||[]).slice(-1)[0];
+  if(f&&mode==='rad'){rvTop=L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:.9,maxNativeZoom:7,maxZoom:18,zIndex:6}).addTo(map)}}catch(e){}
 }
 function showFrame(i){
- fi=i;radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.75)}else if(map.hasLayer(l))l.setOpacity(0)});
- const f=frames[i];if(f){const d=new Date(f.time*1000);$('mlab').textContent=d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+(i===frames.length-1?' (último)':'')}
+ fi=i;radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.8)}else if(map.hasLayer(l))l.setOpacity(0)});
+ const f=frames[i];if(f)$('mlab').textContent=f.d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+(i===frames.length-1?' (último)':'');
 }
 let mode='mod';
 function setMode(m){
  mode=m;$('bMod').setAttribute('aria-pressed',m==='mod');$('bRad').setAttribute('aria-pressed',m==='rad');$('bPlay').hidden=m!=='rad';
  clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';
- if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));modLayer.addTo(map);$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.')}
- else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el radar.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
+ $('legend').innerHTML=m==='mod'?LEG_MOD:LEG_SAT;
+ if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.')}
+ else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
 }
 $('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
 $('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
 $('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
  $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},700)};
 loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.');
-setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(mode==='rad')loadRadar().catch(()=>{})},10*60*1000);
+setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}if(mode==='rad')loadRadar().catch(()=>{})},10*60*1000);
 }else $('mapnote').textContent='No se pudo cargar el mapa (sin conexión a la librería de mapas).';
 }
 </script>
