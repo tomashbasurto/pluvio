@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pluvio">
+<meta name="theme-color" content="#0f1a20">
+<title>Pluvio · lluvia</title>
+<meta name="description" content="Pronóstico solo de lluvia combinando 7 modelos y 143 miembros de ensamble.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, calm and exact
+   IDEA a rain gauge (pluviómetro) read like an instrument
+   PICTURE a glass gauge filling to today's rain probability + 48h curtain of bars
+   COLOUR wet slate ground, rain blue, raincoat yellow accent
+   TYPE Archivo 800 + Archivo
+   LAYOUT gauge + verdict on top, nowcast strip, 48h chart, 7 days; stacks on phone */
+:root{color-scheme:light dark;--bg:light-dark(#e9eff2,#0f1a20);--panel:light-dark(#ffffff,#16252d);--ink:light-dark(#0f1a20,#e9f1f4);--mute:light-dark(#566b76,#8fa6b1);--line:light-dark(#cfdbe1,#24363f);--rain:light-dark(#1f6fd1,#4c9cff);--deep:light-dark(#0b3f86,#9cc7ff);--sun:#ffd23f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:16px max(4vw,16px) 48px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-block:8px 16px}
+h1{font-weight:800;font-size:22px;margin:0;letter-spacing:-.02em}
+h1 span{color:var(--rain)}
+form{display:flex;gap:8px;flex:1 1 320px;max-width:520px;position:relative}
+input{flex:1;font:inherit;font-size:16px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);min-height:44px}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--rain)}
+:focus-visible{outline:3px solid var(--rain);outline-offset:2px}
+#sug{position:absolute;top:50px;left:0;right:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;z-index:5;overflow:hidden}
+#sug button{display:block;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid var(--line)}
+.top{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:28px;align-items:center;background:var(--panel);border-radius:18px;padding:24px}
+.gauge{height:300px}
+.verdict .place{color:var(--mute);font-weight:600}
+.verdict h2{font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:6px 0 10px;text-wrap:balance}
+.verdict p{margin:0 0 8px;max-width:60ch}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}
+.chip b{color:var(--deep)}
+section{margin-top:22px;background:var(--panel);border-radius:18px;padding:20px 22px}
+section h3{margin:0 0 4px;font-size:20px;letter-spacing:-.01em}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.fig{position:relative;height:220px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Archivo,sans-serif;fill:var(--mute)}
+.now{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px;height:90px;align-items:end}
+.now div{background:var(--rain);border-radius:4px 4px 0 0;min-height:3px;position:relative}
+.nowlab{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:6px}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.day{border:1px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center}
+.day .d{font-weight:600;font-size:14px}
+.day .p{font-weight:800;font-size:26px;letter-spacing:-.02em}
+.day .bar{height:70px;background:var(--bg);border-radius:6px;position:relative;overflow:hidden;margin:6px auto;width:26px}
+.day .bar i{position:absolute;left:0;right:0;bottom:0;background:var(--rain)}
+.day .mm,.day .c{font-size:13px;color:var(--mute);white-space:nowrap}
+.models{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.m{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px}
+.m b{display:block}
+.ok{color:var(--rain)}.bad{color:var(--mute);text-decoration:line-through}
+details{margin-top:22px;color:var(--mute);font-size:14px}
+details p{max-width:75ch}
+#status{color:var(--mute);font-size:14px;min-height:20px;margin:0 0 10px}
+#map{height:480px;border-radius:12px;border:1px solid var(--line);background:var(--bg);z-index:0}
+.mapbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.mapbar button[aria-pressed=true]{background:var(--rain);color:#fff;border-color:var(--rain)}
+.mapbar input[type=range]{flex:1 1 200px;padding:0;min-height:30px;border:0;background:none;accent-color:var(--rain)}
+#mlab{font-weight:600;white-space:nowrap;min-width:9em}
+.legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+.leaflet-container{font:inherit}
+@media(max-width:700px){#map{height:380px}}
+@media(max-width:700px){.top{grid-template-columns:1fr;text-align:left}.gauge{height:220px;max-width:200px;margin:0 auto}.days{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:420px){.day{padding:8px 4px}.day .p{font-size:20px}.day .mm{white-space:normal}}
+@media(prefers-reduced-motion:no-preference){#lvl{transition:all .9s cubic-bezier(.2,.8,.2,1)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <h1>Pluvio<span>.</span> solo lluvia</h1>
+ <form id="f" autocomplete="off">
+  <input id="q" placeholder="Buscar ciudad…" aria-label="Buscar ciudad">
+  <button type="button" id="geo" title="Usar mi ubicación">📍</button>
+  <div id="sug" hidden></div>
+ </form>
+</header>
+<p id="status">Cargando pronóstico…</p>
+
+<div class="top">
+ <div class="gauge"><svg id="g" viewBox="0 0 120 300" width="100%" height="100%" aria-label="Pluviómetro de probabilidad"></svg></div>
+ <div class="verdict">
+  <div class="place" id="place">—</div>
+  <h2 id="verdict">Calculando…</h2>
+  <p id="detail"></p>
+  <div class="chips" id="chips"></div>
+ </div>
+</div>
+
+<section>
+ <h3>Mapa de lluvia · Ecuador</h3>
+ <p class="sub">Toca el mapa para mover el puntero: el pronóstico de arriba pasa a ese lugar.</p>
+ <div class="mapbar">
+  <button type="button" id="bMod" aria-pressed="true">Lluvia por modelos</button>
+  <button type="button" id="bRad" aria-pressed="false">Radar en vivo</button>
+  <button type="button" id="bPlay" hidden>▶ Animar</button>
+  <input type="range" id="slider" min="0" max="12" value="0" aria-label="Hora del mapa">
+  <span id="mlab">Ahora</span>
+ </div>
+ <div id="map"></div>
+ <div class="legend" id="legend"></div>
+ <p class="sub" id="mapnote" style="margin:8px 0 0"></p>
+</section>
+
+<section>
+ <h3 id="nowT">Próximas 2 horas</h3>
+ <p class="sub">Lluvia estimada cada 15 minutos (modelos de alta resolución, mm).</p>
+ <div class="now" id="now"></div>
+ <div class="nowlab" id="nowlab"></div>
+</section>
+
+<section>
+ <h3>Probabilidad hora por hora · 48 h</h3>
+ <p class="sub">Barras: probabilidad combinada de lluvia (≥0,1 mm/h). Línea: cantidad típica esperada si llueve.</p>
+ <div class="fig"><svg id="h"></svg></div>
+</section>
+
+<section>
+ <h3>Próximos 7 días</h3>
+ <p class="sub">Probabilidad de acumular al menos 1 mm en el día, contando miembros de ensamble.</p>
+ <div class="days" id="days"></div>
+</section>
+
+<section>
+ <h3>Fuentes consultadas</h3>
+ <p class="sub" id="srcsum"></p>
+ <div class="models" id="models"></div>
+</section>
+
+<details>
+ <summary>Cómo calcula Pluvio la lluvia</summary>
+ <p>1. <b>Ensambles</b>: descarga los escenarios de ECMWF (51), GFS (31), ICON (40) y GEM (21). Cada escenario es una simulación del mismo pronóstico con condiciones iniciales ligeramente distintas. La probabilidad es el porcentaje de escenarios que dan lluvia.</p>
+ <p>2. <b>Modelos deterministas</b>: ECMWF, GFS, ICON, GEM, Météo-France, JMA y UKMO. Mide cuántos coinciden en que llueve.</p>
+ <p>3. <b>Combinación</b>: 65 % ensambles + 35 % consenso de modelos. La confianza sube cuando las fuentes coinciden y baja con la distancia en el tiempo.</p>
+ <p>4. <b>Corto plazo</b>: para las próximas horas usa la precipitación cada 15 minutos de los modelos de mayor resolución disponibles para tu zona.</p>
+ <p>Datos: Open-Meteo (gratuito, sin clave). Ningún pronóstico es perfecto: más allá de 3 días trátalo como tendencia.</p>
+</details>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const WET=0.1;
+const DET=[['ecmwf_ifs025','ECMWF'],['gfs_seamless','GFS (EE.UU.)'],['icon_seamless','ICON (Alemania)'],['gem_seamless','GEM (Canadá)'],['meteofrance_seamless','Météo-France'],['jma_seamless','JMA (Japón)'],['ukmo_seamless','UKMO (R. Unido)']];
+const ENS=[['ecmwf_ifs025','ECMWF ens.'],['gfs025','GFS ens.'],['icon_seamless','ICON ens.'],['gem_global','GEM ens.']];
+let loc=null;
+try{loc=JSON.parse(localStorage.getItem('pluvio-loc'))}catch(e){}
+if(!loc)loc={name:'Guayaquil, Ecuador',lat:-2.19,lon:-79.887};
+
+const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+const intensity=mm=>mm<0.5?'llovizna':mm<2.5?'lluvia ligera':mm<7.6?'lluvia moderada':'lluvia fuerte';
+const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+const q=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*s.length))]};
+const hr=t=>t.slice(11,16);
+const DOW=['dom','lun','mar','mié','jue','vie','sáb'];
+const dayName=(d,i)=>i===0?'Hoy':i===1?'Mañana':DOW[new Date(d+'T12:00').getDay()]+' '+(+d.slice(8));
+
+async function load(){
+ const {lat,lon}=loc;
+ $('status').textContent='Consultando 7 modelos y 4 ensambles…';
+ $('place').textContent=loc.name;
+ const base=`latitude=${lat}&longitude=${lon}&timezone=auto&forecast_days=7`;
+ const detP=DET.map(([m])=>getJ(`https://api.open-meteo.com/v1/forecast?${base}&hourly=precipitation&models=${m}`));
+ const bestP=getJ(`https://api.open-meteo.com/v1/forecast?${base}&hourly=precipitation_probability&minutely_15=precipitation&forecast_minutely_15=24&current=precipitation,rain`);
+ const ensP=ENS.map(([m])=>getJ(`https://ensemble-api.open-meteo.com/v1/ensemble?${base}&hourly=precipitation&models=${m}`));
+ const [det,ens,best]=await Promise.all([Promise.allSettled(detP),Promise.allSettled(ensP),bestP.catch(()=>null)]);
+ const detOK=det.map((r,i)=>({name:DET[i][1],ok:r.status==='fulfilled'&&r.value.hourly?.precipitation?.some(v=>v!=null),d:r.value}));
+ const ensOK=ens.map((r,i)=>{
+  const h=r.status==='fulfilled'?r.value.hourly:null;
+  const mem=h?Object.keys(h).filter(k=>k.startsWith('precipitation')).map(k=>h[k]).filter(a=>a.some(v=>v!=null)):[];
+  return {name:ENS[i][1],ok:mem.length>0,mem,time:h?.time};
+ });
+ const ref=ensOK.find(e=>e.ok)||detOK.find(d=>d.ok);
+ if(!ref){$('status').textContent='No se pudo descargar el pronóstico. Si abriste el archivo dentro de una app (vista previa), esa vista bloquea la conexión a internet: ábrelo en Safari o Chrome. Si ya estás en un navegador, revisa tu conexión.';$('verdict').textContent='Sin conexión a los datos';return}
+ const time=ref.time||ref.d.hourly.time;
+ const idx=(arr,t)=>arr.indexOf(t);
+ // build per-hour series
+ const members=[];ensOK.filter(e=>e.ok).forEach(e=>{const map=e.time;e.mem.forEach(a=>members.push(time.map(t=>a[idx(map,t)])))});
+ const dets=detOK.filter(d=>d.ok).map(d=>time.map(t=>d.d.hourly.precipitation[idx(d.d.hourly.time,t)]));
+ const hours=time.map((t,i)=>{
+  const em=members.map(m=>m[i]).filter(v=>v!=null),dm=dets.map(m=>m[i]).filter(v=>v!=null);
+  const pe=em.length?em.filter(v=>v>=WET).length/em.length:null;
+  const pd=dm.length?dm.filter(v=>v>=WET).length/dm.length:null;
+  const p=pe==null?pd:pd==null?pe:0.65*pe+0.35*pd;
+  const wet=[...em,...dm].filter(v=>v>=WET);
+  return {t,p:p??0,pe,pd,n:em.length+dm.length,amt:median(wet),hi:q(wet,0.9)};
+ });
+ const nowStr=best?.current?.time||(()=>{const d=new Date();return time.find(t=>new Date(t)>d-36e5)})();
+ let i0=Math.max(0,time.findIndex(t=>t.slice(0,13)>=String(nowStr).slice(0,13)));
+ const next=hours.slice(i0,i0+48);
+ // daily
+ const days=[...new Set(time.map(t=>t.slice(0,10)))].filter(d=>d>=time[i0].slice(0,10)).slice(0,7).map((d,k)=>{
+  const ii=time.map((t,i)=>t.startsWith(d)?i:-1).filter(i=>i>=0);
+  const sums=s=>s.map(m=>ii.reduce((a,i)=>a+(m[i]||0),0));
+  const es=sums(members),ds=sums(dets);
+  const pe=es.length?es.filter(v=>v>=1).length/es.length:null,pd=ds.length?ds.filter(v=>v>=1).length/ds.length:null;
+  const p=pe==null?pd:pd==null?pe:0.65*pe+0.35*pd;
+  const all=[...es,...ds];
+  const agree=Math.abs((p??0)-0.5)*2;
+  const conf=agree*Math.max(0.35,1-k*0.09);
+  return {d,k,p:p??0,mm:median(all),hi:q(all,0.9),conf};
+ });
+ render(next,days,best,detOK,ensOK,members.length);
+}
+
+function confLabel(c){return c>0.6?'alta':c>0.3?'media':'baja'}
+
+function render(next,days,best,detOK,ensOK,nMem){
+ const today=days[0]||{p:0,mm:0,hi:0,conf:0};
+ const firstWet=next.findIndex(h=>h.p>=0.5);
+ const peak=next.slice(0,24).reduce((a,h)=>h.p>a.p?h:a,next[0]);
+ const pct=Math.round(today.p*100);
+ let v,detail;
+ const curr=best?.current?.precipitation;
+ if(curr>0){v='Está lloviendo ahora';detail=`Se registran ${curr} mm en este momento.`}
+ else if(firstWet===0){v='Lluvia inminente'}
+ else if(firstWet>0&&firstWet<24){v=`Lluvia probable desde las ${hr(next[firstWet].t)}`}
+ else if(pct>=50){v=`Probable lluvia hoy (${pct} %)`}
+ else if(pct>=25){v='Posible lluvia hoy'}
+ else v='Sin lluvia a la vista';
+ if(!detail){
+  if(firstWet>=0&&firstWet<24){const h=next[firstWet];detail=`${firstWet===0?'Esta hora':'A esa hora'}: ${Math.round(h.p*100)} % de probabilidad, ${intensity(h.amt)} (≈${h.amt.toFixed(1)} mm/h). La hora más probable es a las ${hr(peak.t)} con ${Math.round(peak.p*100)} %.`}
+  else if(peak&&peak.p>0.15)detail=`La hora de mayor riesgo es a las ${hr(peak.t)} con ${Math.round(peak.p*100)} %. No hace falta paraguas salvo que seas precavido.`;
+  else detail='Ninguna fuente prevé lluvia significativa en las próximas 24 horas.';
+ }
+ $('verdict').textContent=v;$('detail').textContent=detail;
+ $('chips').innerHTML=[
+  `Hoy: <b>${pct} %</b>`,
+  `Acumulado típico: <b>${today.mm.toFixed(1)} mm</b>`,
+  `Escenario húmedo: <b>${today.hi.toFixed(1)} mm</b>`,
+  `Confianza: <b>${confLabel(today.conf)}</b>`
+ ].map(c=>`<span class="chip">${c}</span>`).join('');
+ drawGauge(today.p);
+ // nowcast
+ const m15=best?.minutely_15;
+ if(m15?.precipitation){
+  const d=new Date();let s=m15.time.findIndex(t=>new Date(t)>=d-15*6e4);if(s<0)s=0;
+  const tt=m15.time.slice(s,s+9),pp=m15.precipitation.slice(s,s+9).map(v=>v||0);
+  const mx=Math.max(1,...pp);
+  $('now').innerHTML=pp.map((v,i)=>`<div title="${esc(hr(tt[i]))}: ${v.toFixed(1)} mm" style="height:${Math.max(3,v/mx*100)}%;opacity:${v>0?1:.25}"></div>`).join('');
+  $('nowlab').innerHTML=`<span>${esc(hr(tt[0]||''))}</span><span>${esc(hr(tt[4]||''))}</span><span>${esc(hr(tt[tt.length-1]||''))}</span>`;
+  const fw=pp.findIndex(v=>v>=0.1);
+  $('nowT').textContent=fw<0?'Próximas 2 horas: seco':fw===0?'Próximas 2 horas: lloviendo':`Próximas 2 horas: lluvia en ~${fw*15} min`;
+ }else{$('now').innerHTML='';$('nowT').textContent='Próximas 2 horas: sin datos de alta resolución'}
+ // hourly chart
+ const s=$('h');
+ const draw=()=>{const W=s.clientWidth,H=s.clientHeight,L=44,R=36,T=10,B=26,w=W-L-R,h=H-T-B,n=next.length,bw=w/n;
+  const mx=Math.max(1,...next.map(x=>x.amt));
+  let o='';[0,.5,1].forEach(g=>{const y=T+h*(1-g);o+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+4}" text-anchor="end">${g*100}%</text>`});
+  next.forEach((x,i)=>{const bh=h*x.p;o+=`<rect x="${L+i*bw+1}" y="${T+h-bh}" width="${Math.max(1,bw-2)}" height="${bh}" rx="2" fill="var(--rain)" opacity="${.35+.65*x.p}"><title>${esc(x.t.replace('T',' '))}: ${Math.round(x.p*100)} %, ${x.amt.toFixed(1)} mm/h</title></rect>`;
+   const step=W<520?12:6;if(x.t.slice(11,13)%step===0)o+=`<text x="${L+i*bw+bw/2}" y="${H-8}" text-anchor="middle">${x.t.slice(11,13)==='00'?DOW[new Date(x.t).getDay()]:x.t.slice(11,13)+'h'}</text>`});
+  o+=`<polyline fill="none" stroke="var(--sun)" stroke-width="2.5" points="${next.map((x,i)=>`${L+i*bw+bw/2},${T+h-h*(x.amt/mx)}`).join(' ')}"/>`;
+  o+=`<text x="${W-R+4}" y="${T+10}" style="fill:var(--ink)">${mx.toFixed(1)}</text><text x="${W-R+4}" y="${T+24}">mm</text>`;
+  s.innerHTML=o};
+ if(!window._ro){window._ro=new ResizeObserver(()=>window._draw&&window._draw());window._ro.observe(s)}
+ window._draw=draw;draw();
+ // days
+ $('days').innerHTML=days.map(d=>`<div class="day"><div class="d">${dayName(d.d,d.k)}</div><div class="bar"><i style="height:${d.p*100}%"></i></div><div class="p">${Math.round(d.p*100)}%</div><div class="mm">${d.mm.toFixed(1)}–${d.hi.toFixed(1)} mm</div><div class="c">conf. ${confLabel(d.conf)}</div></div>`).join('');
+ // sources
+ const all=[...ensOK.map(e=>({n:e.name,ok:e.ok,x:e.ok?e.mem.length+' escenarios':'sin datos aquí'})),...detOK.map(d=>({n:d.name,ok:d.ok,x:d.ok?'determinista':'sin datos aquí'}))];
+ $('models').innerHTML=all.map(m=>`<div class="m"><b class="${m.ok?'ok':'bad'}">${esc(m.n)}</b>${esc(m.x)}</div>`).join('');
+ $('srcsum').textContent=`${nMem} escenarios de ensamble y ${detOK.filter(d=>d.ok).length} modelos deterministas respondieron para esta ubicación.`;
+ $('status').textContent='Actualizado '+new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+' · se actualiza cada 30 min';
+}
+
+function drawGauge(p){
+ const top=40,bot=270,y=bot-(bot-top)*p;
+ let ticks='';for(let i=0;i<=10;i++){const ty=bot-(bot-top)*i/10;ticks+=`<line x1="78" x2="${i%5?86:92}" y1="${ty}" y2="${ty}" stroke="var(--mute)"/>`+(i%5?'':`<text x="96" y="${ty+4}" style="font-size:12px">${i*10}</text>`)}
+ $('g').innerHTML=`<defs><linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="var(--deep)"/><stop offset=".6" stop-color="var(--rain)"/><stop offset="1" stop-color="var(--deep)"/></linearGradient><clipPath id="tube"><rect x="26" y="${top}" width="50" height="${bot-top}" rx="8"/></clipPath></defs>
+ <path d="M10 8 H92 L76 ${top} H26 Z" fill="var(--line)"/>
+ <rect x="26" y="${top}" width="50" height="${bot-top}" rx="8" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/>
+ <g clip-path="url(#tube)"><rect id="lvl" x="26" y="${y}" width="50" height="${bot-y}" fill="url(#w)"/><rect x="30" y="${top}" width="6" height="${bot-top}" fill="#fff" opacity=".25"/></g>
+ <rect x="18" y="${bot}" width="66" height="14" rx="4" fill="var(--line)"/>${ticks}
+ <text x="51" y="${Math.min(bot-8,Math.max(top+34,y-8))}" text-anchor="middle" style="font-size:22px;font-weight:800;fill:${p>0.12?'#fff':'var(--ink)'};paint-order:stroke;stroke:${p>0.12?'var(--deep)':'transparent'};stroke-width:3px">${Math.round(p*100)}%</text>`;
+}
+
+// search
+let tmr;
+$('q').addEventListener('input',()=>{clearTimeout(tmr);const v=$('q').value.trim();if(v.length<2){$('sug').hidden=true;return}
+ tmr=setTimeout(async()=>{try{const r=await getJ(`https://geocoding-api.open-meteo.com/v1/search?count=6&language=es&name=${encodeURIComponent(v)}`);
+  const res=r.results||[];$('sug').hidden=!res.length;
+  $('sug').innerHTML=res.map((x,i)=>`<button type="button" data-i="${i}">${esc(x.name)}<span style="color:var(--mute)">, ${esc([x.admin1,x.country].filter(Boolean).join(', '))}</span></button>`).join('');
+  $('sug').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=res[b.dataset.i];setLoc({name:`${x.name}, ${x.country||''}`,lat:x.latitude,lon:x.longitude})};
+ }catch(e){}},300)});
+$('f').addEventListener('submit',e=>{e.preventDefault();$('sug').querySelector('button')?.click()});
+$('geo').addEventListener('click',()=>{if(!navigator.geolocation){$('status').textContent='Tu navegador no permite ubicación; busca tu ciudad.';return}
+ $('status').textContent='Obteniendo ubicación…';
+ navigator.geolocation.getCurrentPosition(p=>setLoc({name:'Mi ubicación',lat:+p.coords.latitude.toFixed(3),lon:+p.coords.longitude.toFixed(3)}),()=>{$('status').textContent='No se pudo obtener tu ubicación; busca tu ciudad.'},{timeout:10000})});
+function setLoc(l){loc=l;window._mk&&window._mk(l);try{localStorage.setItem('pluvio-loc',JSON.stringify(l))}catch(e){}$('sug').hidden=true;$('q').value='';load().catch(err)}
+window.setLocExt=l=>setLoc(l);
+const err=e=>{$('status').textContent='Error al calcular el pronóstico: '+e.message};
+load().catch(err);
+setInterval(()=>load().catch(err),30*60*1000);
+}
+</script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+if(window.L){
+const map=L.map('map',{zoomControl:true}).setView([-1.6,-78.4],7);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+// puntero
+const mk=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#ffd23f',fillOpacity:1}).addTo(map);
+const ring=L.circle([0,0],{radius:6000,color:'#ffd23f',weight:1,fillOpacity:.08}).addTo(map);
+let cur=null;try{cur=JSON.parse(localStorage.getItem('pluvio-loc'))}catch(e){}
+cur=cur||{name:'Guayaquil, Ecuador',lat:-2.19,lon:-79.887};
+const place=l=>{mk.setLatLng([l.lat,l.lon]).bindTooltip(l.name);ring.setLatLng([l.lat,l.lon])};
+place(cur);window._mk=l=>{place(l);map.panTo([l.lat,l.lon])};
+map.on('click',async e=>{
+ const lat=+e.latlng.lat.toFixed(3),lon=+e.latlng.lng.toFixed(3);
+ let name=`Punto ${lat}, ${lon}`;
+ window.setLocExt&&window.setLocExt({name,lat,lon});
+});
+// capa de modelos: rejilla sobre Ecuador
+const STEP=0.3,grid=[];
+for(let la=1.5;la>=-5.1;la-=STEP)for(let lo=-81.1;lo<=-75.1;lo+=STEP)grid.push({lat:+la.toFixed(2),lon:+lo.toFixed(2)});
+const COL=[[0.1,'#9fd3ff'],[0.5,'#4ea4ff'],[2.5,'#1f5fd1'],[7.6,'#7b2fd1'],[20,'#d11f6f']];
+const colr=v=>{let c=null;for(const [t,k] of COL)if(v>=t)c=k;return c};
+$('legend').innerHTML=['llovizna','ligera','moderada','fuerte','muy fuerte'].map((n,i)=>`<span><i style="background:${COL[i][1]}"></i>${n}</span>`).join('');
+const modLayer=L.layerGroup().addTo(map);
+let modData=null,times=null;
+async function loadGrid(){
+ $('mapnote').textContent='Cargando lluvia de '+grid.length+' puntos…';
+ const chunks=[];for(let i=0;i<grid.length;i+=100)chunks.push(grid.slice(i,i+100));
+ const res=await Promise.all(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&current=precipitation&hourly=precipitation&forecast_hours=13&timezone=America%2FGuayaquil`)));
+ const flat=res.flatMap(r=>Array.isArray(r)?r:[r]);
+ modData=flat.map(r=>[r.current?.precipitation??0,...(r.hourly?.precipitation||[]).slice(1,13)]);
+ const h=flat[0]?.hourly?.time||[];
+ times=[...Array(13)].map((_,i)=>i&&h[i]?`${h[i].slice(11,16)} (+${i} h)`:'Ahora');
+ const wet=modData.filter(d=>d[0]>=0.1).length;
+ $('mapnote').textContent=`Modelos (Open-Meteo, rejilla de ~33 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
+ drawMod();
+}
+function drawMod(){
+ modLayer.clearLayers();if(!modData)return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
+ const h=STEP/2;
+ grid.forEach((g,i)=>{const v=modData[i]?.[k]??0,c=colr(v);if(!c)return;
+  L.rectangle([[g.lat-h,g.lon-h],[g.lat+h,g.lon+h]],{stroke:false,fillColor:c,fillOpacity:.55,interactive:false}).addTo(modLayer)});
+ ring.bringToFront();mk.bringToFront();
+}
+// radar en vivo (RainViewer)
+let frames=[],host='',radLayers=[],fi=0,play=null;
+async function loadRadar(){
+ $('mapnote').textContent='Cargando radar…';
+ const j=await getJ('https://api.rainviewer.com/public/weather-maps.json');
+ host=j.host;frames=[...(j.radar?.past||[]),...(j.radar?.nowcast||[])];
+ radLayers=frames.map(f=>L.tileLayer(`${host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:0,maxNativeZoom:7,maxZoom:18,zIndex:5}));
+ $('slider').max=frames.length-1;$('slider').value=frames.length-1;showFrame(frames.length-1);
+ $('mapnote').textContent='Radar de RainViewer, últimos ~2 h. Ojo: Ecuador tiene pocos radares públicos, así que en muchas zonas el radar puede salir vacío aunque llueva; ahí usa la capa de modelos.';
+}
+function showFrame(i){
+ fi=i;radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.75)}else if(map.hasLayer(l))l.setOpacity(0)});
+ const f=frames[i];if(f){const d=new Date(f.time*1000);$('mlab').textContent=d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+(i===frames.length-1?' (último)':'')}
+}
+let mode='mod';
+function setMode(m){
+ mode=m;$('bMod').setAttribute('aria-pressed',m==='mod');$('bRad').setAttribute('aria-pressed',m==='rad');$('bPlay').hidden=m!=='rad';
+ clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';
+ if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));modLayer.addTo(map);$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.')}
+ else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el radar.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
+}
+$('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
+$('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
+$('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
+ $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},700)};
+loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.');
+setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(mode==='rad')loadRadar().catch(()=>{})},10*60*1000);
+}else $('mapnote').textContent='No se pudo cargar el mapa (sin conexión a la librería de mapas).';
+}
+</script>
+</body>
+</html>
