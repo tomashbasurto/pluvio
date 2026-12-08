@@ -64,6 +64,20 @@ svg text{font:13px Archivo,sans-serif;fill:var(--mute)}
 .ok{color:var(--rain)}.bad{color:var(--mute);text-decoration:line-through}
 details{margin-top:22px;color:var(--mute);font-size:14px}
 details p{max-width:75ch}
+.score{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.score div{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.score b{display:block;font-size:28px;font-weight:800;letter-spacing:-.02em;color:var(--deep)}
+.score span{font-size:13px;color:var(--mute)}
+.scroll{overflow-x:auto}
+.log{width:100%;border-collapse:collapse;font-size:15px}
+.log th{text-align:left;font-size:13px;color:var(--mute);font-weight:600;padding:6px 6px;border-bottom:1px solid var(--line)}
+.log td{padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.log td small{display:block;color:var(--mute);font-size:13px}
+.log .tg{min-height:38px;padding:0 10px;margin-right:4px;font-size:14px}
+.log .tg[aria-pressed=true]{background:var(--rain);color:#fff;border-color:var(--rain)}
+.score b{font-size:clamp(22px,6vw,28px)}
+@media(max-width:600px){.log thead{display:none}.log tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--line)}.log td{border:0;padding:0;white-space:normal}.log td[data-l]::before{content:attr(data-l);display:block;font-size:13px;color:var(--mute)}}
+.hit{color:#11a33f;font-weight:700}.miss{color:#e0002a;font-weight:700}
 #status{color:var(--mute);font-size:14px;min-height:20px;margin:0 0 10px}
 #map{height:480px;border-radius:12px;border:1px solid var(--line);background:var(--bg);z-index:0}
 .mapbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
@@ -74,6 +88,12 @@ details p{max-width:75ch}
 .legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
 .leaflet-container{font:inherit}
 .basemap{filter:grayscale(1) brightness(1.08) contrast(.85)}
+@media(prefers-color-scheme:dark){.basemap{filter:grayscale(1) invert(1) brightness(.8) contrast(.9)}}
+:root[data-theme=light] .basemap{filter:grayscale(1) brightness(1.08) contrast(.85)}
+:root[data-theme=dark] .basemap{filter:grayscale(1) invert(1) brightness(.8) contrast(.9)}
+.rainovl{image-rendering:auto;filter:blur(2px)}
+.clab{text-align:center;line-height:1.1;font-size:12px;pointer-events:none;color:var(--ink);text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 3px var(--bg)}
+.clab b{display:block;font-weight:600}.clab span{font-weight:800;font-size:13px}
 @media(max-width:700px){#map{height:380px}}
 @media(max-width:700px){.top{grid-template-columns:1fr;text-align:left}.gauge{height:220px;max-width:200px;margin:0 auto}.days{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:420px){.day{padding:8px 4px}.day .p{font-size:20px}.day .mm{white-space:normal}}
@@ -109,6 +129,7 @@ details p{max-width:75ch}
   <button type="button" id="bMod" aria-pressed="true">Lluvia por modelos</button>
   <button type="button" id="bRad" aria-pressed="false">Satélite en vivo</button>
   <button type="button" id="bPlay" hidden>▶ Animar</button>
+  <select id="mmod" aria-label="Modelo del mapa" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 10px"><option value="best_match">Combinado (mejor modelo)</option><option value="ecmwf_ifs025">ECMWF (Europa)</option><option value="gfs_seamless">GFS (EE.UU.)</option><option value="icon_seamless">ICON (Alemania)</option></select>
   <input type="range" id="slider" min="0" max="12" value="0" aria-label="Hora del mapa">
   <span id="mlab">Ahora</span>
  </div>
@@ -140,6 +161,13 @@ details p{max-width:75ch}
  <h3>Fuentes consultadas</h3>
  <p class="sub" id="srcsum"></p>
  <div class="models" id="models"></div>
+</section>
+
+<section id="acierto">
+ <h3>¿Acierta Pluvio?</h3>
+ <p class="sub">Cada día Pluvio guarda su primer pronóstico para la ciudad que buscaste o tu ubicación (los toques en el mapa no cuentan). Al final del día marca si llovió, y si quieres, qué decía la otra app que usas. Así ves cuál acierta más en tu zona. Se guarda solo en este teléfono.</p>
+ <div class="score" id="score"></div>
+ <div class="scroll"><table class="log"><thead><tr><th>Día</th><th>Pluvio</th><th>¿Llovió?</th><th>Otra app decía</th></tr></thead><tbody id="log"></tbody></table></div>
 </section>
 
 <details>
@@ -217,7 +245,44 @@ async function load(){
   return {d,k,p:p??0,mm:median(all),hi:q(all,0.9),conf};
  });
  render(next,days,best,detOK,ensOK,members.length);
+ saveSnap(days);
 }
+
+// ---- registro de aciertos ----
+const LOGK='pluvio-log';
+const getLog=()=>{try{return JSON.parse(localStorage.getItem(LOGK))||{}}catch(e){return {}}};
+const putLog=l=>{try{localStorage.setItem(LOGK,JSON.stringify(l))}catch(e){}};
+function saveSnap(days){
+ if(/^Punto /.test(loc.name))return;
+ const l=getLog(),nm=loc.name,stamp=new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'});
+ days.slice(0,2).forEach((d,i)=>{const key=d.d+'|'+nm;const e=l[key]||(l[key]={d:d.d,n:nm});
+  if(i===0&&e.p0==null){e.p0=Math.round(d.p*100);e.mm=+d.mm.toFixed(1);e.t=stamp}
+  if(i===1&&e.p1==null){e.p1=Math.round(d.p*100)}});
+ putLog(l);drawLog();
+}
+function drawLog(){
+ const l=getLog(),today=new Date();const td=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+ const rows=Object.entries(l).filter(([,e])=>e.p0!=null&&e.d<=td).sort((a,b)=>a[1].d<b[1].d?1:-1).slice(0,30);
+ const done=rows.filter(([,e])=>e.r!=null);
+ const hitP=done.filter(([,e])=>(e.p0>=50)===e.r).length;
+ const brier=done.length?done.reduce((a,[,e])=>a+(e.p0/100-(e.r?1:0))**2,0)/done.length:null;
+ const oth=done.filter(([,e])=>e.o!=null),hitO=oth.filter(([,e])=>e.o===e.r).length;
+ const pc=(a,b)=>b?Math.round(a/b*100)+' %':'—';
+ $('score').innerHTML=`<div><b>${pc(hitP,done.length)}</b><span>Aciertos de Pluvio (${hitP} de ${done.length} días)</span></div>
+ <div><b>${pc(hitO,oth.length)}</b><span>Aciertos de la otra app (${hitO} de ${oth.length} días)</span></div>
+ <div><b>${brier==null?'—':brier.toFixed(2).replace('.',',')}</b><span>Puntaje Brier de Pluvio: 0 es perfecto, 0,25 es como adivinar</span></div>`;
+ if(!rows.length){$('log').innerHTML='<tr><td colspan="4">Aún no hay días guardados.</td></tr>';return}
+ const tg=(key,f,v,txt,on)=>`<button type="button" class="tg" data-k="${esc(key)}" data-f="${f}" data-v="${v}" aria-pressed="${on}">${txt}</button>`;
+ $('log').innerHTML=rows.map(([key,e])=>{
+  const res=e.r==null?'':((e.p0>=50)===e.r?'<small class="hit">acertó</small>':'<small class="miss">falló</small>');
+  return `<tr><td>${esc(dayName(e.d,e.d===td?0:9))}<small>${esc(e.n)}</small></td>
+  <td><b>${e.p0} %</b>${res}${e.p1!=null?`<small>un día antes: ${e.p1} %</small>`:''}</td>
+  <td data-l="¿Llovió?">${tg(key,'r',1,'Sí',e.r===true)}${tg(key,'r',0,'No',e.r===false)}</td>
+  <td data-l="Otra app decía">${tg(key,'o',1,'Lluvia',e.o===true)}${tg(key,'o',0,'Seco',e.o===false)}</td></tr>`}).join('');
+}
+$('log').addEventListener('click',ev=>{const b=ev.target.closest('.tg');if(!b)return;const l=getLog(),e=l[b.dataset.k];if(!e)return;
+ const v=b.dataset.v==='1';e[b.dataset.f]=e[b.dataset.f]===v?null:v;putLog(l);drawLog()});
+drawLog();
 
 function confLabel(c){return c>0.6?'alta':c>0.3?'media':'baja'}
 
@@ -330,11 +395,16 @@ map.on('click',async e=>{
  window.setLocExt&&window.setLocExt({name,lat,lon});
 });
 // capa de modelos: rejilla sobre Ecuador
-const STEP=0.45,grid=[];
-for(let la=1.5;la>=-5.1;la-=STEP)for(let lo=-81.1;lo<=-75.1;lo+=STEP)grid.push({lat:+la.toFixed(2),lon:+lo.toFixed(2)});
-const COL=[[0.1,'#00c3ff'],[0.5,'#0052ff'],[2.5,'#ffd000'],[7.6,'#ff6a00'],[20,'#e0003c']];
+const STEP=0.4,LA0=1.6,LO0=-81.2,NR=18,NC=16,grid=[];
+for(let r=0;r<NR;r++)for(let c=0;c<NC;c++)grid.push({lat:+(LA0-r*STEP).toFixed(2),lon:+(LO0+c*STEP).toFixed(2)});
+const CITIES=[['Esmeraldas',0.968,-79.652],['Ibarra',0.351,-78.122],['Quito',-0.18,-78.467],['Santo Domingo',-0.253,-79.175],['Tena',-0.993,-77.813],['Manta',-0.967,-80.709],['Portoviejo',-1.054,-80.454],['Quevedo',-1.022,-79.463],['Ambato',-1.249,-78.617],['Riobamba',-1.664,-78.654],['Puyo',-1.483,-77.987],['Guayaquil',-2.19,-79.887],['Macas',-2.308,-78.117],['Cuenca',-2.9,-79.005],['Machala',-3.258,-79.955],['Loja',-3.993,-79.204],['Zamora',-4.067,-78.951],['Salinas',-2.215,-80.958],['Lago Agrio',0.085,-76.894]].map(([n,lat,lon])=>({n,lat,lon}));
+const PTS=[...grid,...CITIES];
+const COL=[[0.1,'#5ee87a'],[0.5,'#11b33f'],[2.5,'#ffe100'],[7.6,'#ff7a00'],[20,'#e0002a'],[40,'#c000c0']];
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const STOPS=COL.map(([t,c])=>[t,hex(c)]);
+function rgba(v){if(v<0.1)return null;for(let i=STOPS.length-1;i>=0;i--)if(v>=STOPS[i][0]){const a=STOPS[i],b=STOPS[i+1];if(!b)return [...a[1],235];const f=(Math.log(v)-Math.log(a[0]))/(Math.log(b[0])-Math.log(a[0]));return [0,1,2].map(j=>Math.round(a[1][j]+(b[1][j]-a[1][j])*f)).concat(Math.min(235,150+f*60+i*15))}}
 const colr=v=>{let c=null;for(const [t,k] of COL)if(v>=t)c=k;return c};
-const LEG_MOD=['llovizna','ligera','moderada','fuerte','muy fuerte'].map((n,i)=>`<span><i style="background:${COL[i][1]}"></i>${n}</span>`).join('');
+const LEG_MOD=['llovizna','ligera','moderada','fuerte','muy fuerte','extrema'].map((n,i)=>`<span><i style="background:${COL[i][1]}"></i>${n} ${['0,1','0,5','2,5','7,6','20','40'][i]}+</span>`).join('')+'<span>mm/h</span>';
 const LEG_SAT='<span><i style="background:linear-gradient(90deg,#fff,#00c3ff,#00e000,#ffd000,#ff2000,#e000e0)"></i>colores = nubes frías de tormenta (más rojo/morado, más lluvia fuerte)</span><span>gris/blanco = nubes sin lluvia o cielo despejado</span>';
 let modNote='';
 $('legend').innerHTML=LEG_MOD;
@@ -342,28 +412,37 @@ const modLayer=L.layerGroup().addTo(map);
 let modData=null,times=null;
 async function loadGrid(){
  $('mapnote').textContent='Cargando lluvia de '+grid.length+' puntos…';
- const chunks=[];for(let i=0;i<grid.length;i+=100)chunks.push(grid.slice(i,i+100));
+ const MOD=$('mmod').value,KEY='pluvio-grid-'+MOD;
+ const chunks=[];for(let i=0;i<PTS.length;i+=100)chunks.push(PTS.slice(i,i+100));
  let flat=null;
- try{const c=JSON.parse(localStorage.getItem('pluvio-grid'));if(c&&Date.now()-c.at<20*6e4&&c.n===grid.length)flat=c.flat}catch(e){}
+ try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Date.now()-c.at<20*6e4&&c.n===PTS.length)flat=c.flat}catch(e){}
  if(!flat){
-  const res=await Promise.allSettled(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&current=precipitation&hourly=precipitation&forecast_hours=13&timezone=America%2FGuayaquil`)));
+  const res=await Promise.allSettled(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&hourly=precipitation&forecast_hours=13&models=${MOD}&timezone=America%2FGuayaquil`)));
   if(res.every(r=>r.status==='rejected')){const m=String(res[0].reason?.message||'');throw new Error(m==='429'?'Se alcanzó el límite gratuito de consultas de Open-Meteo por ahora. Espera unos minutos y recarga.':'No se pudo cargar la capa de modelos ('+m+').')}
   flat=res.flatMap((r,i)=>r.status==='fulfilled'?(Array.isArray(r.value)?r.value:[r.value]):chunks[i].map(()=>({})));
-  try{localStorage.setItem('pluvio-grid',JSON.stringify({at:Date.now(),n:grid.length,flat:flat.map(r=>({current:r.current,hourly:r.hourly}))}))}catch(e){}
+  try{localStorage.setItem(KEY,JSON.stringify({at:Date.now(),n:PTS.length,flat:flat.map(r=>({hourly:r.hourly}))}))}catch(e){}
  }
- modData=flat.map(r=>[r.current?.precipitation??0,...(r.hourly?.precipitation||[]).slice(1,13)]);
+ modData=flat.map(r=>(r.hourly?.precipitation||[]).slice(0,13).map(v=>v??0));
  const h=flat.find(r=>r.hourly?.time)?.hourly?.time||[];
  times=[...Array(13)].map((_,i)=>i&&h[i]?`${h[i].slice(11,16)} (+${i} h)`:'Ahora');
- const wet=modData.filter(d=>d[0]>=0.1).length;
- modNote=`Modelos (Open-Meteo, rejilla de ~50 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
+ const wet=modData.slice(0,grid.length).filter(d=>d[0]>=0.1).length;
+ modNote=`${$('mmod').selectedOptions[0].textContent} vía Open-Meteo. Esta hora llueve en ${wet} de ${grid.length} puntos de la rejilla; los números son mm en la hora sobre cada ciudad. Mueve la barra para ver las próximas 12 h.`;
  if(mode==='mod')$('mapnote').textContent=modNote;
  drawMod();
 }
+let ovl=null;const cityLayer=L.layerGroup().addTo(map);
 function drawMod(){
- modLayer.clearLayers();if(!modData)return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
- const h=STEP/2;
- grid.forEach((g,i)=>{const v=modData[i]?.[k]??0,c=colr(v);if(!c)return;
-  L.rectangle([[g.lat-h,g.lon-h],[g.lat+h,g.lon+h]],{stroke:false,fillColor:c,fillOpacity:.72,interactive:false}).addTo(modLayer)});
+ if(ovl){map.removeLayer(ovl);ovl=null}cityLayer.clearLayers();if(!modData)return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
+ const K=12,W=(NC-1)*K,H=(NR-1)*K,cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d'),im=cx.createImageData(W,H);
+ const val=(r,c)=>modData[r*NC+c]?.[k]??0;
+ for(let y=0;y<H;y++){const fr=y/K,r0=Math.floor(fr),r1=Math.min(NR-1,r0+1),ty=fr-r0;
+  for(let x=0;x<W;x++){const fc=x/K,c0=Math.floor(fc),c1=Math.min(NC-1,c0+1),tx=fc-c0;
+   const v=(val(r0,c0)*(1-tx)+val(r0,c1)*tx)*(1-ty)+(val(r1,c0)*(1-tx)+val(r1,c1)*tx)*ty;
+   const c=rgba(v);if(c){const o=(y*W+x)*4;im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=c[3]}}}
+ cx.putImageData(im,0,0);
+ ovl=L.imageOverlay(cv.toDataURL(),[[LA0-(NR-1)*STEP,LO0],[LA0,LO0+(NC-1)*STEP]],{opacity:.85,interactive:false,className:'rainovl'}).addTo(map);
+ CITIES.forEach((c,j)=>{const v=modData[grid.length+j]?.[k];if(v==null)return;
+  L.marker([c.lat,c.lon],{interactive:false,icon:L.divIcon({className:'clab',html:`<b>${c.n}</b><span>${v.toFixed(1)}</span>`,iconSize:[90,34],iconAnchor:[45,17]})}).addTo(cityLayer)});
  ring.bringToFront();mk.bringToFront();
 }
 // satélite en vivo (NASA GIBS, GOES-Este infrarrojo realzado) + radar RainViewer encima
@@ -399,6 +478,7 @@ function setMode(m){
  if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(e=>$('mapnote').textContent=e.message)}
  else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
 }
+$('mmod').onchange=()=>{modData=null;if(mode!=='mod')setMode('mod');else loadGrid().catch(e=>$('mapnote').textContent=e.message)};
 $('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
 $('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
 $('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
