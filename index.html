@@ -73,6 +73,7 @@ details p{max-width:75ch}
 .legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:13px;color:var(--mute)}
 .legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
 .leaflet-container{font:inherit}
+.basemap{filter:grayscale(1) brightness(1.08) contrast(.85)}
 @media(max-width:700px){#map{height:380px}}
 @media(max-width:700px){.top{grid-template-columns:1fr;text-align:left}.gauge{height:220px;max-width:200px;margin:0 auto}.days{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:420px){.day{padding:8px 4px}.day .p{font-size:20px}.day .mm{white-space:normal}}
@@ -186,7 +187,7 @@ async function load(){
   return {name:ENS[i][1],ok:mem.length>0,mem,time:h?.time};
  });
  const ref=ensOK.find(e=>e.ok)||detOK.find(d=>d.ok);
- if(!ref){$('status').textContent='No se pudo descargar el pronóstico. Si abriste el archivo dentro de una app (vista previa), esa vista bloquea la conexión a internet: ábrelo en Safari o Chrome. Si ya estás en un navegador, revisa tu conexión.';$('verdict').textContent='Sin conexión a los datos';return}
+ if(!ref){const r429=[...det,...ens].some(r=>r.reason?.message==='429');if(r429){$('status').textContent='Se alcanzó el límite gratuito de consultas de Open-Meteo. Espera unos minutos y recarga.';$('verdict').textContent='Límite de consultas';return}$('status').textContent='No se pudo descargar el pronóstico. Si abriste el archivo dentro de una app (vista previa), esa vista bloquea la conexión a internet: ábrelo en Safari o Chrome. Si ya estás en un navegador, revisa tu conexión.';$('verdict').textContent='Sin conexión a los datos';return}
  const time=ref.time||ref.d.hourly.time;
  const idx=(arr,t)=>arr.indexOf(t);
  // build per-hour series
@@ -314,9 +315,7 @@ setInterval(()=>load().catch(err),30*60*1000);
 const $=id=>document.getElementById(id);
 if(window.L){
 const map=L.map('map',{zoomControl:true}).setView([-1.6,-78.4],7);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:18,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'}).addTo(map);
-map.createPane('lab');map.getPane('lab').style.zIndex=450;map.getPane('lab').style.pointerEvents='none';
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png',{maxZoom:18,subdomains:'abcd',pane:'lab'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,className:'basemap',attribution:'© OpenStreetMap'}).addTo(map);
 const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
 // puntero
 const mk=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#ffd23f',fillOpacity:1}).addTo(map);
@@ -331,7 +330,7 @@ map.on('click',async e=>{
  window.setLocExt&&window.setLocExt({name,lat,lon});
 });
 // capa de modelos: rejilla sobre Ecuador
-const STEP=0.3,grid=[];
+const STEP=0.45,grid=[];
 for(let la=1.5;la>=-5.1;la-=STEP)for(let lo=-81.1;lo<=-75.1;lo+=STEP)grid.push({lat:+la.toFixed(2),lon:+lo.toFixed(2)});
 const COL=[[0.1,'#00c3ff'],[0.5,'#0052ff'],[2.5,'#ffd000'],[7.6,'#ff6a00'],[20,'#e0003c']];
 const colr=v=>{let c=null;for(const [t,k] of COL)if(v>=t)c=k;return c};
@@ -344,13 +343,19 @@ let modData=null,times=null;
 async function loadGrid(){
  $('mapnote').textContent='Cargando lluvia de '+grid.length+' puntos…';
  const chunks=[];for(let i=0;i<grid.length;i+=100)chunks.push(grid.slice(i,i+100));
- const res=await Promise.all(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&current=precipitation&hourly=precipitation&forecast_hours=13&timezone=America%2FGuayaquil`)));
- const flat=res.flatMap(r=>Array.isArray(r)?r:[r]);
+ let flat=null;
+ try{const c=JSON.parse(localStorage.getItem('pluvio-grid'));if(c&&Date.now()-c.at<20*6e4&&c.n===grid.length)flat=c.flat}catch(e){}
+ if(!flat){
+  const res=await Promise.allSettled(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&current=precipitation&hourly=precipitation&forecast_hours=13&timezone=America%2FGuayaquil`)));
+  if(res.every(r=>r.status==='rejected')){const m=String(res[0].reason?.message||'');throw new Error(m==='429'?'Se alcanzó el límite gratuito de consultas de Open-Meteo por ahora. Espera unos minutos y recarga.':'No se pudo cargar la capa de modelos ('+m+').')}
+  flat=res.flatMap((r,i)=>r.status==='fulfilled'?(Array.isArray(r.value)?r.value:[r.value]):chunks[i].map(()=>({})));
+  try{localStorage.setItem('pluvio-grid',JSON.stringify({at:Date.now(),n:grid.length,flat:flat.map(r=>({current:r.current,hourly:r.hourly}))}))}catch(e){}
+ }
  modData=flat.map(r=>[r.current?.precipitation??0,...(r.hourly?.precipitation||[]).slice(1,13)]);
- const h=flat[0]?.hourly?.time||[];
+ const h=flat.find(r=>r.hourly?.time)?.hourly?.time||[];
  times=[...Array(13)].map((_,i)=>i&&h[i]?`${h[i].slice(11,16)} (+${i} h)`:'Ahora');
  const wet=modData.filter(d=>d[0]>=0.1).length;
- modNote=`Modelos (Open-Meteo, rejilla de ~33 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
+ modNote=`Modelos (Open-Meteo, rejilla de ~50 km). Ahora llueve en ${wet} de ${grid.length} puntos del país. Mueve la barra para ver las próximas 12 h.`;
  if(mode==='mod')$('mapnote').textContent=modNote;
  drawMod();
 }
@@ -391,15 +396,15 @@ function setMode(m){
  mode=m;$('bMod').setAttribute('aria-pressed',m==='mod');$('bRad').setAttribute('aria-pressed',m==='rad');$('bPlay').hidden=m!=='rad';
  clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';
  $('legend').innerHTML=m==='mod'?LEG_MOD:LEG_SAT;
- if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.')}
+ if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(e=>$('mapnote').textContent=e.message)}
  else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
 }
 $('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
 $('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
 $('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
  $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},700)};
-loadGrid().catch(()=>$('mapnote').textContent='No se pudo cargar la capa de modelos.');
-setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}if(mode==='rad')loadRadar().catch(()=>{})},10*60*1000);
+loadGrid().catch(e=>$('mapnote').textContent=e.message);
+setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}if(mode==='rad')loadRadar().catch(()=>{})},20*60*1000);
 }else $('mapnote').textContent='No se pudo cargar el mapa (sin conexión a la librería de mapas).';
 }
 </script>
