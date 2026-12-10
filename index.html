@@ -95,7 +95,7 @@ details p{max-width:75ch}
 @media(prefers-color-scheme:dark){.basemap{filter:grayscale(1) invert(1) brightness(.8) contrast(.9)}}
 :root[data-theme=light] .basemap{filter:grayscale(1) brightness(1.08) contrast(.85)}
 :root[data-theme=dark] .basemap{filter:grayscale(1) invert(1) brightness(.8) contrast(.9)}
-.rainovl{image-rendering:auto;filter:blur(2px)}
+.rainovl{image-rendering:auto}
 .clab{text-align:center;line-height:1.1;font-size:12px;pointer-events:none;color:var(--ink);text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 3px var(--bg)}
 .clab b{display:block;font-weight:600}.clab span{font-weight:800;font-size:13px}
 @media(max-width:700px){#map{height:380px}}
@@ -383,7 +383,7 @@ setInterval(()=>load().catch(err),30*60*1000);
 {
 const $=id=>document.getElementById(id);
 if(window.L){
-const map=L.map('map',{zoomControl:true}).setView([-1.6,-78.4],7);
+const map=L.map('map',{zoomControl:true,preferCanvas:true}).setView([-1.6,-78.4],7);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,className:'basemap',attribution:'© OpenStreetMap'}).addTo(map);
 const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
 // puntero
@@ -435,17 +435,19 @@ async function loadGrid(){
  drawMod();
 }
 let ovl=null;const cityLayer=L.layerGroup().addTo(map);
+const TIER={Quito:1,Guayaquil:1,Cuenca:1,Esmeraldas:2,Manta:2,Loja:2,Macas:2,'Lago Agrio':2,Machala:2,Ambato:2,Tena:2};
 function drawMod(){
- if(ovl){map.removeLayer(ovl);ovl=null}cityLayer.clearLayers();if(!modData)return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
+ if(ovl){map.removeLayer(ovl);ovl=null}cityLayer.clearLayers();if(!modData||mode!=='mod')return;const k=+$('slider').value;$('mlab').textContent=times[k]||'';
  const K=12,W=(NC-1)*K,H=(NR-1)*K,cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d'),im=cx.createImageData(W,H);
  const val=(r,c)=>modData[r*NC+c]?.[k]??0;
  for(let y=0;y<H;y++){const fr=y/K,r0=Math.floor(fr),r1=Math.min(NR-1,r0+1),ty=fr-r0;
   for(let x=0;x<W;x++){const fc=x/K,c0=Math.floor(fc),c1=Math.min(NC-1,c0+1),tx=fc-c0;
    const v=(val(r0,c0)*(1-tx)+val(r0,c1)*tx)*(1-ty)+(val(r1,c0)*(1-tx)+val(r1,c1)*tx)*ty;
-   const c=rgba(v);if(c){const o=(y*W+x)*4;im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=c[3]}}}
+   const c=rgba(v);if(c){const e=Math.min(x,y,W-1-x,H-1-y)/(K*1.5),o=(y*W+x)*4;im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=c[3]*Math.min(1,e)}}}
  cx.putImageData(im,0,0);
  ovl=L.imageOverlay(cv.toDataURL(),[[LA0-(NR-1)*STEP,LO0],[LA0,LO0+(NC-1)*STEP]],{opacity:.85,interactive:false,className:'rainovl'}).addTo(map);
- CITIES.forEach((c,j)=>{const v=modData[grid.length+j]?.[k];if(v==null)return;
+ const z=map.getZoom(),maxT=z<=6?1:z===7?2:3;
+ CITIES.forEach((c,j)=>{const v=modData[grid.length+j]?.[k];if(v==null||(TIER[c.n]||3)>maxT)return;
   L.marker([c.lat,c.lon],{interactive:false,icon:L.divIcon({className:'clab',html:`<b>${c.n}</b><span>${v.toFixed(1)}</span>`,iconSize:[90,34],iconAnchor:[45,17]})}).addTo(cityLayer)});
  ring.bringToFront();mk.bringToFront();
 }
@@ -453,7 +455,7 @@ function drawMod(){
 let frames=[],radLayers=[],fi=0,play=null,lvl=7,rvTop=null;
 const iso=d=>d.toISOString().slice(0,19)+'Z';
 function satLayer(t){
- const l=L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level${lvl}/{z}/{y}/{x}.png`,{opacity:0,maxNativeZoom:lvl,maxZoom:18,zIndex:5,attribution:'NASA GIBS / GOES-Este'});
+ const l=L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level${lvl}/{z}/{y}/{x}.png`,{opacity:0,maxNativeZoom:lvl,maxZoom:18,zIndex:5,updateWhenZooming:false,updateWhenIdle:true,keepBuffer:1,attribution:'NASA GIBS / GOES-Este'});
  let ok=0,bad=0;
  l.on('tileload',()=>ok++);
  l.on('tileerror',()=>{bad++;if(!ok&&bad===4&&lvl===7){lvl=6;rebuild()}});
@@ -471,22 +473,25 @@ async function loadRadar(){
   if(f&&mode==='rad'){rvTop=L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:.9,maxNativeZoom:7,maxZoom:18,zIndex:6}).addTo(map)}}catch(e){}
 }
 function showFrame(i){
- fi=i;radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.8)}else if(map.hasLayer(l))l.setOpacity(0)});
+ fi=i;const nx=(i+1)%radLayers.length;
+ radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.8)}else if(k===nx&&play){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(0)}else if(map.hasLayer(l))map.removeLayer(l)});
  const f=frames[i];if(f)$('mlab').textContent=f.d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+(i===frames.length-1?' (último)':'');
 }
 let mode='mod';
 function setMode(m){
  mode=m;$('bMod').setAttribute('aria-pressed',m==='mod');$('bRad').setAttribute('aria-pressed',m==='rad');$('bPlay').hidden=m!=='rad';
  clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';
- $('legend').innerHTML=m==='mod'?LEG_MOD:LEG_SAT;
+ $('legend').innerHTML=m==='mod'?LEG_MOD:LEG_SAT;$('mmod').hidden=m!=='mod';
  if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(e=>$('mapnote').textContent=e.message)}
- else{map.removeLayer(modLayer);(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
+ else{map.removeLayer(modLayer);if(ovl){map.removeLayer(ovl);ovl=null}cityLayer.clearLayers();(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
 }
 $('mmod').onchange=()=>{modData=null;if(mode!=='mod')setMode('mod');else loadGrid().catch(e=>$('mapnote').textContent=e.message)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar'}});
+map.on('zoomend',()=>{if(mode==='mod'&&modData)drawMod()});
 $('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
 $('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
 $('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
- $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},700)};
+ $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},1200)};
 loadGrid().catch(e=>$('mapnote').textContent=e.message);
 setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}if(mode==='rad')loadRadar().catch(()=>{})},20*60*1000);
 }else $('mapnote').textContent='No se pudo cargar el mapa (sin conexión a la librería de mapas).';
