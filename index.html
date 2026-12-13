@@ -149,7 +149,7 @@ body.nos{overflow:hidden}
   <button type="button" id="bRad" aria-pressed="false">Satélite en vivo</button>
   <button type="button" id="bFs" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
   <button type="button" id="bPlay" hidden>▶ Animar</button>
-  <select id="mmod" aria-label="Modelo del mapa" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 10px"><option value="best_match">Combinado</option><option value="ecmwf_ifs025">ECMWF</option><option value="gfs_seamless">GFS</option><option value="icon_seamless">ICON</option></select>
+  <select id="mmod" aria-label="Modelo del mapa" style="font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 10px"><option value="best_match">Combinado</option><option value="ecmwf_ifs">ECMWF</option><option value="gfs_seamless">GFS</option><option value="icon_seamless">ICON</option></select>
   <input type="range" id="slider" min="0" max="12" value="0" aria-label="Hora del mapa">
   <span id="mlab">Ahora</span>
  </div>
@@ -205,9 +205,9 @@ body.nos{overflow:hidden}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const WET=0.1;
-const DET=[['ecmwf_ifs025','ECMWF'],['gfs_seamless','GFS (EE.UU.)'],['icon_seamless','ICON (Alemania)'],['gem_seamless','GEM (Canadá)'],['meteofrance_seamless','Météo-France'],['jma_seamless','JMA (Japón)'],['ukmo_seamless','UKMO (R. Unido)']];
+const DET=[['ecmwf_ifs','ECMWF'],['gfs_seamless','GFS (EE.UU.)'],['icon_seamless','ICON (Alemania)'],['gem_seamless','GEM (Canadá)'],['meteofrance_seamless','Météo-France'],['jma_seamless','JMA (Japón)'],['ukmo_seamless','UKMO (R. Unido)']];
 const ENS=[['ecmwf_ifs025','ECMWF ens.'],['gfs025','GFS ens.'],['icon_seamless','ICON ens.'],['gem_global','GEM ens.']];
-let loc=null;
+let loc=null,lastLoad=0;
 try{loc=JSON.parse(localStorage.getItem('pluvio-loc'))}catch(e){}
 if(!loc)loc={name:'Guayaquil, Ecuador',lat:-2.19,lon:-79.887};
 
@@ -220,6 +220,7 @@ const DOW=['dom','lun','mar','mié','jue','vie','sáb'];
 const dayName=(d,i)=>i===0?'Hoy':i===1?'Mañana':DOW[new Date(d+'T12:00').getDay()]+' '+(+d.slice(8));
 
 async function load(){
+ lastLoad=Date.now();
  const {lat,lon}=loc;
  $('status').textContent='Consultando 7 modelos y 4 ensambles…';
  $('place').textContent=loc.name;
@@ -391,7 +392,10 @@ function setLoc(l){loc=l;window._mk&&window._mk(l);try{localStorage.setItem('plu
 window.setLocExt=l=>setLoc(l);
 const err=e=>{$('status').textContent='Error al calcular el pronóstico: '+e.message};
 load().catch(err);
-setInterval(()=>load().catch(err),30*60*1000);
+const refresh=()=>{if(document.hidden||Date.now()-lastLoad<30*6e4)return;load().catch(err)};
+setInterval(refresh,60*1000);
+document.addEventListener('visibilitychange',refresh);
+window.addEventListener('pageshow',refresh);
 }
 </script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -429,24 +433,31 @@ const LEG_SAT='<span><i style="background:linear-gradient(90deg,#fff,#00c3ff,#00
 let modNote='';
 $('legend').innerHTML=LEG_MOD;
 const modLayer=L.layerGroup().addTo(map);
-let modData=null,times=null;
-async function loadGrid(){
- $('mapnote').textContent='Cargando lluvia de '+grid.length+' puntos…';
+let modData=null,times=null,gridAt=0,gridTry=0,gridBusy=null;
+const hhmm=t=>new Date(t).toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'});
+function loadGrid(force){return gridBusy||(gridBusy=fetchGrid(force).finally(()=>{gridBusy=null}))}
+const gridErr=e=>{if(mode!=='mod')return;$('mapnote').textContent=modData?`${e.message} Se sigue mostrando el mapa con datos de las ${hhmm(gridAt)}.`:e.message};
+async function fetchGrid(force){
  const MOD=$('mmod').value,KEY='pluvio-grid-'+MOD;
+ if(!modData&&mode==='mod')$('mapnote').textContent='Cargando lluvia de '+grid.length+' puntos…';
  const chunks=[];for(let i=0;i<PTS.length;i+=100)chunks.push(PTS.slice(i,i+100));
- let flat=null;
- try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Date.now()-c.at<20*6e4&&c.n===PTS.length)flat=c.flat}catch(e){}
+ let flat=null,at=Date.now(),partial=false;
+ if(!force)try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Date.now()-c.at<15*6e4&&c.n===PTS.length){flat=c.flat;at=c.at}}catch(e){}
  if(!flat){
+  gridTry=Date.now();
   const res=await Promise.allSettled(chunks.map(c=>getJ(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(g=>g.lat)}&longitude=${c.map(g=>g.lon)}&hourly=precipitation&forecast_hours=13&models=${MOD}&timezone=America%2FGuayaquil`)));
   if(res.every(r=>r.status==='rejected')){const m=String(res[0].reason?.message||'');throw new Error(m==='429'?'Se alcanzó el límite gratuito de consultas de Open-Meteo por ahora. Espera unos minutos y recarga.':'No se pudo cargar la capa de modelos ('+m+').')}
+  partial=res.some(r=>r.status==='rejected');
   flat=res.flatMap((r,i)=>r.status==='fulfilled'?(Array.isArray(r.value)?r.value:[r.value]):chunks[i].map(()=>({})));
-  try{localStorage.setItem(KEY,JSON.stringify({at:Date.now(),n:PTS.length,flat:flat.map(r=>({hourly:r.hourly}))}))}catch(e){}
+  if(!partial)try{localStorage.setItem(KEY,JSON.stringify({at,n:PTS.length,flat:flat.map(r=>({hourly:r.hourly}))}))}catch(e){}
  }
+ if(MOD!==$('mmod').value)return;
  modData=flat.map(r=>(r.hourly?.precipitation||[]).slice(0,13).map(v=>v??0));
+ gridAt=partial?at-15*6e4:at;
  const h=flat.find(r=>r.hourly?.time)?.hourly?.time||[];
- times=[...Array(13)].map((_,i)=>i&&h[i]?`${h[i].slice(11,16)} (+${i} h)`:'Ahora');
+ times=[...Array(13)].map((_,i)=>!h[i]?'':i?`${h[i].slice(11,16)} (+${i} h)`:`${h[0].slice(11,16)} (ahora)`);
  const wet=modData.slice(0,grid.length).filter(d=>d[0]>=0.1).length;
- modNote=`${$('mmod').selectedOptions[0].textContent} vía Open-Meteo. Esta hora llueve en ${wet} de ${grid.length} puntos de la rejilla; los números son mm en la hora sobre cada ciudad. Mueve la barra para ver las próximas 12 h.`;
+ modNote=`${$('mmod').selectedOptions[0].textContent} vía Open-Meteo, datos de las ${hhmm(at)}. Esta hora llueve en ${wet} de ${grid.length} puntos de la rejilla; los números son mm en la hora sobre cada ciudad. Mueve la barra para ver las próximas 12 h.`+(partial?' Una parte del mapa no cargó; se reintenta en unos minutos.':'');
  if(mode==='mod')$('mapnote').textContent=modNote;
  drawMod();
 }
@@ -468,7 +479,7 @@ function drawMod(){
  ring.bringToFront();mk.bringToFront();
 }
 // satélite en vivo (NASA GIBS, GOES-Este infrarrojo realzado) + radar RainViewer encima
-let frames=[],radLayers=[],fi=0,play=null,lvl=7,rvTop=null;
+let frames=[],radLayers=[],fi=0,play=null,lvl=7,rvTop=null,radAt=0;
 const iso=d=>d.toISOString().slice(0,19)+'Z';
 function satLayer(t){
  const l=L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level${lvl}/{z}/{y}/{x}.png`,{opacity:0,maxNativeZoom:lvl,maxZoom:18,zIndex:5,updateWhenZooming:false,updateWhenIdle:true,keepBuffer:1,attribution:'NASA GIBS / GOES-Este'});
@@ -479,18 +490,19 @@ function satLayer(t){
 }
 function rebuild(){const cur=fi;radLayers.forEach(l=>map.removeLayer(l));radLayers=frames.map(f=>satLayer(f.t));if(mode==='rad')showFrame(cur)}
 async function loadRadar(){
- $('mapnote').textContent='Cargando satélite…';
+ $('mapnote').textContent='Cargando satélite…';radAt=Date.now();
  const n=new Date();n.setUTCSeconds(0,0);n.setUTCMinutes(Math.floor(n.getUTCMinutes()/10)*10);
  frames=[];for(let k=12;k>=0;k--){const d=new Date(+n-(40+k*10)*6e4);frames.push({d,t:iso(d)})}
  radLayers=frames.map(f=>satLayer(f.t));
  $('slider').max=frames.length-1;$('slider').value=frames.length-1;showFrame(frames.length-1);
- $('mapnote').textContent='Imagen infrarroja del satélite GOES-Este (NASA), cada 10 min, con unos 40 min de retraso. Cubre todo Ecuador. Las zonas de colores fuertes son nubes de tormenta donde casi seguro está lloviendo. Encima se muestra el radar de RainViewer donde exista.';
+ $('mapnote').textContent='Imagen infrarroja del satélite GOES-Este (NASA), cada 10 min, con unos 40 min de retraso. Cubre todo Ecuador. Las zonas de colores fuertes son nubes de tormenta donde casi seguro está lloviendo. En la imagen más reciente se muestra encima el radar de RainViewer donde exista.';
  try{const j=await getJ('https://api.rainviewer.com/public/weather-maps.json');const f=(j.radar?.past||[]).slice(-1)[0];
-  if(f&&mode==='rad'){rvTop=L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:.9,maxNativeZoom:7,maxZoom:18,zIndex:6}).addTo(map)}}catch(e){}
+  if(f&&mode==='rad'){rvTop=L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:fi===frames.length-1?.9:0,maxNativeZoom:7,maxZoom:18,zIndex:6}).addTo(map)}}catch(e){}
 }
 function showFrame(i){
  fi=i;const nx=(i+1)%radLayers.length;
  radLayers.forEach((l,k)=>{if(k===i){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(.95)}else if(k===nx&&play){if(!map.hasLayer(l))l.addTo(map);l.setOpacity(0)}else if(map.hasLayer(l))map.removeLayer(l)});
+ if(rvTop)rvTop.setOpacity(i===frames.length-1?.9:0);
  const f=frames[i];if(f)$('mlab').textContent=f.d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'})+(i===frames.length-1?' (último)':'');
 }
 let mode='mod';
@@ -498,10 +510,10 @@ function setMode(m){
  mode=m;$('bMod').setAttribute('aria-pressed',m==='mod');$('bRad').setAttribute('aria-pressed',m==='rad');$('bPlay').hidden=m!=='rad';
  clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';
  $('legend').innerHTML=m==='mod'?LEG_MOD:LEG_SAT;$('mmod').hidden=m!=='mod';
- if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;modData?drawMod():loadGrid().catch(e=>$('mapnote').textContent=e.message)}
+ if(m==='mod'){radLayers.forEach(l=>map.removeLayer(l));if(rvTop){map.removeLayer(rvTop);rvTop=null}frames=[];radLayers=[];modLayer.addTo(map);if(modNote)$('mapnote').textContent=modNote;$('slider').max=12;$('slider').value=0;if(modData)drawMod();if(!modData||Date.now()-gridAt>20*6e4)loadGrid().catch(gridErr)}
  else{map.removeLayer(modLayer);if(ovl){map.removeLayer(ovl);ovl=null}cityLayer.clearLayers();(frames.length?Promise.resolve(showFrame(frames.length-1)):loadRadar()).catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.');if(frames.length){$('slider').max=frames.length-1;$('slider').value=frames.length-1}}
 }
-$('mmod').onchange=()=>{modData=null;if(mode!=='mod')setMode('mod');else loadGrid().catch(e=>$('mapnote').textContent=e.message)};
+$('mmod').onchange=()=>{modData=null;drawMod();if(mode!=='mod')setMode('mod');else loadGrid().catch(gridErr)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar'}});
 const fsOn=on=>{$('mapsec').classList.toggle('fs',on);document.body.classList.toggle('nos',on);$('bFs').setAttribute('aria-pressed',on);$('bFs').textContent=on?'✕ Cerrar':'⛶';setTimeout(()=>map.invalidateSize(),60)};
 $('bFs').onclick=()=>fsOn(!$('mapsec').classList.contains('fs'));
@@ -511,8 +523,14 @@ $('bMod').onclick=()=>setMode('mod');$('bRad').onclick=()=>setMode('rad');
 $('slider').oninput=()=>mode==='mod'?drawMod():showFrame(+$('slider').value);
 $('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='▶ Animar';return}
  $('bPlay').textContent='❚❚ Pausa';play=setInterval(()=>{const n=(fi+1)%frames.length;$('slider').value=n;showFrame(n)},1200)};
-loadGrid().catch(e=>$('mapnote').textContent=e.message);
-setInterval(()=>{modData=null;if(mode==='mod')loadGrid().catch(()=>{});frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}if(mode==='rad')loadRadar().catch(()=>{})},20*60*1000);
+loadGrid().catch(gridErr);
+const resetRad=()=>{frames=[];radLayers.forEach(l=>map.removeLayer(l));radLayers=[];if(rvTop){map.removeLayer(rvTop);rvTop=null}};
+const refreshMap=()=>{if(document.hidden)return;
+ if(mode==='mod'&&Date.now()-gridAt>20*6e4&&Date.now()-gridTry>5*6e4)loadGrid(true).catch(gridErr);
+ if(mode==='rad'&&!play&&Date.now()-radAt>10*6e4){resetRad();loadRadar().catch(()=>$('mapnote').textContent='No se pudo cargar el satélite.')}};
+setInterval(refreshMap,60*1000);
+document.addEventListener('visibilitychange',refreshMap);
+window.addEventListener('pageshow',refreshMap);
 }else $('mapnote').textContent='No se pudo cargar el mapa (sin conexión a la librería de mapas).';
 }
 </script>
